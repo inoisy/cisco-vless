@@ -161,7 +161,7 @@ sudo server/install.sh
 
 ## Ограничения
 
-- VLESS: транспорт только `tcp`, `security=reality|tls|none`.
+- VLESS: транспорт `tcp` или `ws`, `security=reality|tls|none`.
 - Linux: split-DNS работает, только если `/etc/resolv.conf` смотрит в
   systemd-resolved (установщик предупредит).
 - Windows: openconnect останавливается без disconnect-скрипта (у службы нет

@@ -71,7 +71,7 @@ func TestIPv6AndEscapes(t *testing.T) {
 func TestErrors(t *testing.T) {
 	for link, want := range map[string]string{
 		"vmess://x":                        "не похоже",
-		"vless://u@h:443?type=ws":          "транспорт",
+		"vless://u@h:443?type=xhttp":       "транспорт",
 		"vless://u@h:443?security=reality": "pbk",
 		"vless://u@h:443?security=xtls":    "security",
 	} {

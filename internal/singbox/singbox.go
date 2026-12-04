@@ -143,8 +143,10 @@ func vlessOutbound(link, tag string) (map[string]any, error) {
 		p[k] = unesc(v)
 	}
 
-	if t := p["type"]; t != "" && t != "tcp" {
-		return nil, fmt.Errorf("транспорт %q пока не поддержан, только tcp", t)
+	switch p["type"] {
+	case "", "tcp", "ws":
+	default:
+		return nil, fmt.Errorf("транспорт %q пока не поддержан, только tcp и ws", p["type"])
 	}
 
 	out := map[string]any{
@@ -156,6 +158,9 @@ func vlessOutbound(link, tag string) (map[string]any, error) {
 	}
 	if p["flow"] != "" {
 		out["flow"] = p["flow"]
+	}
+	if p["type"] == "ws" {
+		out["transport"] = wsTransport(p["path"], p["host"])
 	}
 
 	security := p["security"]
@@ -187,6 +192,34 @@ func vlessOutbound(link, tag string) (map[string]any, error) {
 		return nil, fmt.Errorf("security %q не поддержан", security)
 	}
 	return out, nil
+}
+
+// wsTransport — WebSocket. ?ed=N в пути — соглашение Xray о ранних данных:
+// серверу уходит путь без него, данные — в Sec-WebSocket-Protocol. alpn из
+// ссылки не берём: с h2 рукопожатие WebSocket не пройдёт.
+func wsTransport(path, host string) map[string]any {
+	if path == "" {
+		path = "/"
+	}
+	t := map[string]any{"type": "ws"}
+	if base, query, ok := strings.Cut(path, "?"); ok {
+		if q, err := url.ParseQuery(query); err == nil {
+			if ed, err := strconv.Atoi(q.Get("ed")); err == nil && ed > 0 {
+				t["max_early_data"] = ed
+				t["early_data_header_name"] = "Sec-WebSocket-Protocol"
+				q.Del("ed")
+				path = base
+				if rest := q.Encode(); rest != "" {
+					path += "?" + rest
+				}
+			}
+		}
+	}
+	t["path"] = path
+	if host != "" {
+		t["headers"] = map[string]any{"Host": host}
+	}
+	return t
 }
 
 func unesc(s string) string {
