@@ -155,7 +155,7 @@ own systemd unit and `singbox.json` is edited by hand. See
 
 ## Limitations
 
-- VLESS: `tcp` transport only, `security=reality|tls|none`.
+- VLESS: `tcp` or `ws` transport, `security=reality|tls|none`.
 - Linux: split DNS works only if `/etc/resolv.conf` points at
   systemd-resolved (the installer warns you). Debian/Ubuntu only.
 - Linux tray icon: GTK 4 and WebKitGTK 6.0. Prebuilt binaries are built on the
