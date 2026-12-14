@@ -31,6 +31,7 @@ type Manager struct {
 	// cisco завершилась без нас (сервер выкинул, 24 ч) и ждёт нового OTP.
 	ciscoStopping *proc
 	ciscoDropped  bool
+	onReserve     bool // vless идёт через резервные серверы (watchReserve)
 }
 
 func NewManager(p config.Paths) (*Manager, error) {
@@ -84,6 +85,7 @@ func (m *Manager) Status(withIP bool) Status {
 	s := Status{
 		Cisco:        c.alive(),
 		CiscoDropped: m.ciscoDropped && !c.alive(),
+		OnReserve:    m.onReserve,
 		Exits:        m.configuredExits(),
 		Configured:   m.cfg.CiscoConfigured(),
 		CorpHost:     m.cfg.CorpCheckHost,
@@ -403,6 +405,16 @@ func (m *Manager) vlessOn() error {
 	m.mu.Lock()
 	m.vless = p
 	m.mu.Unlock()
+	if singbox.HasSubscription(m.cfg.VLESSLink) {
+		go m.refreshSubs(p)
+	}
+	if singbox.HasReserve(m.cfg.VLESSLink) {
+		if secret, err := m.clashSecret(); err == nil {
+			go m.watchReserve(p, secret)
+		} else {
+			log.Printf("vless: резерв без переключения: %v", err)
+		}
+	}
 	go func() {
 		<-p.done
 		m.mu.Lock()
@@ -425,6 +437,27 @@ func (m *Manager) vlessOff() {
 	}
 	p.stop(5 * time.Second)
 	linuxRules(false)
+}
+
+// refreshSubs — подписки ещё раз, уже через поднятый туннель: до старта
+// sing-box служба качает их без VPN, и сервер подписки, который провайдер
+// режет, отдаёт только копию. Свежие ссылки пойдут в следующий vless on.
+func (m *Manager) refreshSubs(p *proc) {
+	select {
+	case <-p.done:
+		return
+	case <-time.After(5 * time.Second):
+	}
+	spec := m.cfg.VLESSLink
+	subs, _ := singbox.Sources(spec)
+	caches := m.paths.SubscriptionCaches(firstOf(subs))
+	for _, u := range subs {
+		if _, err := singbox.Subscription(u, caches(u)); err != nil {
+			log.Printf("vless: через туннель %v", err)
+			continue
+		}
+		log.Printf("vless: подписка %s обновлена через туннель", singbox.SubHost(u))
+	}
 }
 
 // writeSingBox — конфиг из ссылки. В обход туннеля: шлюз Cisco и (Linux)
@@ -473,13 +506,21 @@ func (m *Manager) writeSingBox() error {
 		}
 		return fmt.Errorf("vless: %w", err)
 	}
-	b, err := singbox.Config(links, singbox.Options{
+	o := singbox.Options{
 		Exclude:      exclude,
 		GOOS:         runtime.GOOS,
 		RUDirect:     routing.RUDirect,
 		GeoIP:        geoip,
-		ProxyDomains: routing.ProxyDomains,
-	})
+		ProxyDomains: append(append([]string{}, routing.ProxyDomains...), singbox.SubHostnames(spec)...),
+	}
+	if _, reserve := singbox.SplitReserve(links); reserve != "" {
+		secret, err := m.clashSecret()
+		if err != nil {
+			return fmt.Errorf("vless: секрет clash API: %w", err)
+		}
+		o.ClashAPI, o.ClashSecret = clashAddr, secret
+	}
+	b, err := singbox.Config(links, o)
 	if err != nil {
 		return fmt.Errorf("vless: %w", err)
 	}

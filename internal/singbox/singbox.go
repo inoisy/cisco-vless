@@ -44,6 +44,10 @@ type Options struct {
 	GeoIP string
 	// ProxyDomains — имена хостов, которые идут через VLESS вопреки RUDirect.
 	ProxyDomains []string
+	// ClashAPI — адрес clash API (127.0.0.1:порт) и его секрет: через него
+	// служба переключает свои серверы и резерв. Пустой — без API.
+	ClashAPI    string
+	ClashSecret string
 }
 
 var linkRe = regexp.MustCompile(`^vless://([^@]+)@(\[[^\]]+\]|[^:/?#]+):(\d+)/?(?:\?([^#]*))?(?:#.*)?$`)
@@ -132,6 +136,11 @@ func Config(links string, o Options) ([]byte, error) {
 			map[string]any{"rule_set": "geoip-ru", "outbound": "direct"})
 		route["rule_set"] = []any{map[string]any{
 			"type": "local", "tag": "geoip-ru", "format": "binary", "path": o.GeoIP,
+		}}
+	}
+	if o.ClashAPI != "" {
+		cfg["experimental"] = map[string]any{"clash_api": map[string]any{
+			"external_controller": o.ClashAPI, "secret": o.ClashSecret,
 		}}
 	}
 	return json.MarshalIndent(cfg, "", "  ")

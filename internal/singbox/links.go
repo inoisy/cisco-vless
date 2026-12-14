@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,52 +26,88 @@ const (
 // ссылки — ошибка. Несколько — каждая под своим именем (из #имени), плюс
 // группа urltest с тегом proxy; ссылки, которые не разобрались, пропускаются,
 // ошибка — только если не осталось ни одной.
+//
+// Ссылки после разделителя | — резерв (см. SplitReserve): свои и резервные
+// серверы — группы urltest main и reserve, proxy — selector между ними, по
+// умолчанию main. Переключает служба (Watch): urltest выбирает по задержке и
+// без приоритета ушёл бы на резерв, как только тот окажется быстрее.
 func Outbounds(links string) ([]any, error) {
-	list := strings.Fields(links)
+	mainLinks, reserveLinks := SplitReserve(links)
+	if reserveLinks == "" {
+		return group(strings.Fields(mainLinks), "proxy", map[string]bool{})
+	}
+	seen := map[string]bool{GroupMain: true, GroupReserve: true}
+	mainOuts, err := group(strings.Fields(mainLinks), GroupMain, seen)
+	if err != nil {
+		return nil, err
+	}
+	reserveOuts, rerr := group(strings.Fields(reserveLinks), GroupReserve, seen)
+	if rerr != nil { // резерв не разобрался — работаем без него
+		return group(strings.Fields(mainLinks), "proxy", map[string]bool{})
+	}
+	sel := map[string]any{
+		"type":                        "selector",
+		"tag":                         "proxy",
+		"outbounds":                   []string{GroupMain, GroupReserve},
+		"default":                     GroupMain,
+		"interrupt_exist_connections": true,
+	}
+	return append(append([]any{sel}, mainOuts...), reserveOuts...), nil
+}
+
+// Группы при резерве.
+const (
+	GroupMain    = "main"
+	GroupReserve = "reserve"
+)
+
+// group — outbound'ы ссылок и группа urltest с тегом tag. Одна ссылка без
+// резерва (tag proxy) — сам outbound под этим тегом. seen — занятые теги.
+func group(list []string, tag string, seen map[string]bool) ([]any, error) {
 	if len(list) == 0 {
 		return nil, fmt.Errorf("нет ссылки vless://")
 	}
-	if len(list) == 1 {
+	if len(list) == 1 && tag == "proxy" {
 		out, err := outbound(list[0], "proxy")
 		if err != nil {
 			return nil, err
 		}
 		return []any{out}, nil
 	}
+	seen["proxy"], seen["direct"] = true, true
 
 	var outs []any
 	var tags []string
 	var skipped []string
-	seen := map[string]bool{"proxy": true, "direct": true}
 	for i, l := range list {
-		tag := linkName(l)
-		if tag == "" {
-			tag = "server-" + strconv.Itoa(i+1)
+		name := linkName(l)
+		if name == "" {
+			name = tag + "-" + strconv.Itoa(i+1)
 		}
-		for base, n := tag, 2; seen[tag]; n++ {
-			tag = base + "-" + strconv.Itoa(n)
+		for base, n := name, 2; seen[name]; n++ {
+			name = base + "-" + strconv.Itoa(n)
 		}
-		out, err := outbound(l, tag)
+		out, err := outbound(l, name)
 		if err != nil {
-			skipped = append(skipped, tag+": "+err.Error())
+			skipped = append(skipped, name+": "+err.Error())
 			continue
 		}
-		seen[tag] = true
+		seen[name] = true
 		outs = append(outs, out)
-		tags = append(tags, tag)
+		tags = append(tags, name)
 	}
 	if len(outs) == 0 {
 		return nil, fmt.Errorf("ни одна ссылка не подошла: %s", strings.Join(skipped, "; "))
 	}
-	group := map[string]any{
+	g := map[string]any{
 		"type":      "urltest",
-		"tag":       "proxy",
+		"tag":       tag,
 		"outbounds": tags,
 		"url":       urlTestURL,
 		"interval":  urlTestInterval,
 		"tolerance": urlTestTolerance,
 	}
-	return append([]any{group}, outs...), nil
+	return append([]any{g}, outs...), nil
 }
 
 func outbound(link, tag string) (map[string]any, error) {
@@ -141,6 +178,9 @@ func IsSubscription(s string) bool {
 // другими выходами — упал один выход, urltest уходит на другой.
 func Sources(spec string) (subs, links []string) {
 	for _, f := range strings.Fields(spec) {
+		if f == ReserveSep {
+			continue
+		}
 		if strings.HasPrefix(f, "https://") {
 			subs = append(subs, f)
 		} else {
@@ -153,8 +193,12 @@ func Sources(spec string) (subs, links []string) {
 // CheckSources — каждая запись настройки vless — ссылка vless://,
 // hysteria2:// (hy2://) или адрес подписки https://.
 func CheckSources(spec string) error {
+	if strings.Count(" "+strings.Join(strings.Fields(spec), " ")+" ", " "+ReserveSep+" ") > 1 {
+		return fmt.Errorf("разделитель резерва %s — не больше одного", ReserveSep)
+	}
 	for _, f := range strings.Fields(spec) {
 		switch {
+		case f == ReserveSep:
 		case strings.HasPrefix(f, "vless://"), strings.HasPrefix(f, "hysteria2://"),
 			strings.HasPrefix(f, "hy2://"), strings.HasPrefix(f, "https://"):
 		default:
@@ -178,9 +222,51 @@ func HasSubscription(spec string) bool {
 // копия — в cache(адрес); не скачалась — берётся копия, нет и копии —
 // подписка пропускается. warns — что не скачалось; ошибка — только когда не
 // осталось ни одной ссылки.
+//
+// Резерв (после |) резолвится отдельно и идёт в ответ после строки |; не
+// осталось своих ссылок — резерв становится основными, без разделителя.
 func Resolve(spec string, cache func(subURL string) string) (links string, warns []string, err error) {
-	subs, list := Sources(spec)
-	return resolveList(subs, list, cache)
+	mainSpec, reserveSpec := SplitReserve(spec)
+	subs, list := Sources(mainSpec)
+	links, warns, err = resolveList(subs, list, cache)
+	if reserveSpec == "" {
+		return links, warns, err
+	}
+	rsubs, rlist := Sources(reserveSpec)
+	rlinks, rwarns, rerr := resolveList(rsubs, rlist, cache)
+	warns = append(warns, rwarns...)
+	switch {
+	case rerr != nil:
+		return links, warns, err
+	case err != nil:
+		return rlinks, warns, nil
+	}
+	return links + ReserveSep + "\n" + rlinks, warns, nil
+}
+
+// ReserveSep — разделитель в настройке vless: до него свои источники, после —
+// резервные (чужой сервис вроде vpnd). Резерв включается, только когда свои
+// серверы не отвечают, и уступает им, как только они вернулись.
+const ReserveSep = "|"
+
+// SplitReserve делит настройку (или список ссылок) на свои и резервные.
+func SplitReserve(spec string) (main, reserve string) {
+	var m, r []string
+	cur := &m
+	for _, f := range strings.Fields(spec) {
+		if f == ReserveSep {
+			cur = &r
+			continue
+		}
+		*cur = append(*cur, f)
+	}
+	return strings.Join(m, "\n"), strings.Join(r, "\n")
+}
+
+// HasReserve — в настройке есть резервные источники.
+func HasReserve(spec string) bool {
+	_, r := SplitReserve(spec)
+	return r != ""
 }
 
 func resolveList(subs, list []string, cache func(string) string) (links string, warns []string, err error) {
@@ -220,6 +306,24 @@ func SubHost(subURL string) string {
 		return u.Host
 	}
 	return "подписка"
+}
+
+// SubHostnames — имена хостов подписок настройки (без IP и порта). Им нужен
+// VLESS: сервер подписки — обычно свой сервер, а его адрес бывает в
+// geoip-ru (российский хостинг) и напрямую провайдер его режет.
+func SubHostnames(spec string) []string {
+	subs, _ := Sources(spec)
+	var hosts []string
+	seen := map[string]bool{}
+	for _, s := range subs {
+		u, err := url.Parse(s)
+		if err != nil || u.Hostname() == "" || net.ParseIP(u.Hostname()) != nil || seen[u.Hostname()] {
+			continue
+		}
+		seen[u.Hostname()] = true
+		hosts = append(hosts, u.Hostname())
+	}
+	return hosts
 }
 
 // Subscription качает подписку (base64 или текст, ссылка на строку) и кладёт

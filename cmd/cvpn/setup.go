@@ -35,6 +35,7 @@ func setup() error {
 		fmt.Printf("vless сейчас: подписок %d, ссылок %d\n", len(subs), len(links))
 	}
 	link := askSecret("Ссылки vless:// / hysteria2:// и адреса подписок https:// через пробел (не отображается;\n" +
+		"  после отдельного | — резерв, только когда свои не отвечают;\n" +
 		"  Enter — оставить как есть, + в начале — добавить к текущим)")
 	if link != "" {
 		if rest, ok := strings.CutPrefix(link, "+"); ok {

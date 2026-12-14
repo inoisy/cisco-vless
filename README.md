@@ -34,6 +34,10 @@ git clone https://github.com/inoisy/cisco-vless && cd cisco-vless
 ./install.sh
 ```
 
+To update after `git pull` or a local change: `./install.sh update`. It skips
+dependencies and `cvpn setup`: builds, replaces the files and restarts the
+service (one sudo password).
+
 **Windows**: first install
 [OpenConnect-GUI](https://gui.openconnect-vpn.net/download/) (it provides
 `openconnect.exe` and the wintun driver), then in PowerShell as administrator:
@@ -58,6 +62,15 @@ Hysteria2; sing-box has no XHTTP) and puts them in a `urltest` group: sing-box
 checks each one every minute and keeps the live one with the lowest latency.
 The subscription is downloaded when vless is switched on; if that fails, the
 last copy is used.
+
+Sources after a lone `|` are a reserve, for example a paid VPN service
+behind your own server: `https://sub.example.com/token | vless://...`. Your
+servers stay in use while any of them answers, however fast the reserve is.
+The service checks them every 30 seconds through the sing-box Clash API
+(127.0.0.1:19097, with a secret): after two failed checks in a row it switches
+to the reserve, and back as soon as your servers answer again. `cvpn` shows
+`vless : ON (резерв…)` while the reserve is in use. In the settings window,
+put `|` on a line of its own.
 
 Exits other than VLESS are installed separately:
 

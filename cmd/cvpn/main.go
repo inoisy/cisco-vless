@@ -204,7 +204,11 @@ func status() error {
 		fmt.Println("        отключилась сама — нужен новый код: cvpn cisco on <OTP>")
 	}
 	for _, e := range s.Exits {
-		fmt.Printf("%-6s: %s\n", e, onoff(s.Exit == e))
+		st := onoff(s.Exit == e)
+		if s.Exit == e && e == config.ExitVLESS && s.OnReserve {
+			st += " (резерв: свои серверы не отвечают)"
+		}
+		fmt.Printf("%-6s: %s\n", e, st)
 	}
 	ip := s.IP
 	if ip == "" {

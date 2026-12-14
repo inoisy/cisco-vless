@@ -7,15 +7,17 @@ import "github.com/inoisy/cisco-vless/internal/config"
 type Status struct {
 	Cisco bool `json:"cisco"`
 	// Cisco отвалилась сама (не cvpn off) — значок просит новый OTP.
-	CiscoDropped bool     `json:"cisco_dropped,omitempty"`
-	Exit         string   `json:"exit"`       // vless | wg | awg | ""
-	Exits        []string `json:"exits"`      // какие выходы настроены
-	Configured   bool     `json:"configured"` // cisco настроен
-	IP           string   `json:"ip,omitempty"`
-	CorpHost     string   `json:"corp_host,omitempty"`
-	CorpIP       string   `json:"corp_ip,omitempty"`
-	Warnings     []string `json:"warnings,omitempty"`
-	OS           string   `json:"os"`
+	CiscoDropped bool `json:"cisco_dropped,omitempty"`
+	// vless сейчас идёт через резервные серверы: свои не отвечают.
+	OnReserve  bool     `json:"on_reserve,omitempty"`
+	Exit       string   `json:"exit"`       // vless | wg | awg | ""
+	Exits      []string `json:"exits"`      // какие выходы настроены
+	Configured bool     `json:"configured"` // cisco настроен
+	IP         string   `json:"ip,omitempty"`
+	CorpHost   string   `json:"corp_host,omitempty"`
+	CorpIP     string   `json:"corp_ip,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
+	OS         string   `json:"os"`
 }
 
 type CiscoOn struct {
