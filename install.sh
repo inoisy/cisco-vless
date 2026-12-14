@@ -11,6 +11,9 @@
 #   CVPN_WG=1          поставить wireguard-tools
 #   CVPN_AWG=1         поставить AmneziaWG (awg-quick)
 #   CVPN_NO_SETUP=1    не запускать cvpn setup
+#   CVPN_UPDATE=1      быстрое обновление (или ./install.sh update): без
+#                      зависимостей и cvpn setup — сборка, замена файлов,
+#                      перезапуск службы; один пароль sudo
 #   CVPN_VERSION=vX.Y  версия релиза, если собирать нечем (по умолчанию latest)
 
 set -euo pipefail
@@ -59,6 +62,9 @@ Go-версия снесёт cvpn-vless и перепишет конфиг. Об
 		fi
 	done
 fi
+
+if [ "${1:-}" = update ]; then CVPN_UPDATE=1; fi
+if [ "${CVPN_UPDATE:-}" = 1 ]; then CVPN_NO_SETUP=1; fi
 
 GUI=${CVPN_GUI:-}
 if [ -z "$GUI" ]; then
@@ -126,7 +132,8 @@ deps_linux() {
 	fi
 }
 
-if [ "$OS" = Darwin ]; then deps_mac; else deps_linux; fi
+if [ "${CVPN_UPDATE:-}" = 1 ]; then :
+elif [ "$OS" = Darwin ]; then deps_mac; else deps_linux; fi
 
 # --- cvpn: собрать или скачать --------------------------------------------
 
