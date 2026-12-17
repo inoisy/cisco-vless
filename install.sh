@@ -221,6 +221,8 @@ if [ "$GUI" = 1 ]; then
 			  <key>RunAtLoad</key><true/>
 			</dict></plist>
 		EOF
+		# Запущенный значок — старая программа: open её только покажет.
+		if pkill -x cvpn-gui; then sleep 1; fi
 		open -a "$app" || true
 	else
 		$SUDO install -m 755 "$tmp/cvpn-gui" "$LIB/cvpn-gui"
