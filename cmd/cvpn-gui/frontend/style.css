@@ -120,5 +120,18 @@ pre {
   font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all;
 }
 
-/* Ссылки и подписки vless — с ключами: скрыты, пока не нажали «показать». */
-textarea.secret { -webkit-text-security: disc; text-security: disc; }
+/* Ссылки и подписки vless — с ключами: при вставке скрыты. */
+input.secret { -webkit-text-security: disc; text-security: disc; }
+
+.servers ul, .sources ul { list-style: none; margin: 0; padding: 0; }
+.servers ul { max-height: 190px; overflow: auto; }
+.servers li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 6px; font-size: 13px; }
+.servers li.active { background: var(--bg); font-weight: 600; }
+.servers .dead { color: var(--err); }
+.servers span:last-child { white-space: nowrap; }
+.sources h3 { color: var(--text); margin-bottom: 0; }
+.sources .hint { margin-bottom: 6px; }
+.sources li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--line); }
+.sources li .src { flex: 1; min-width: 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sources li button { padding: 3px 8px; font-size: 12px; }
+.sources li code { flex-basis: 100%; font-size: 11px; word-break: break-all; }

@@ -101,3 +101,41 @@ func TestSubHostnames(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// Вход проверок: по имени пользователя — в свою группу, правила раньше прочих.
+func TestProbeInbound(t *testing.T) {
+	a, b := link("192.0.2.10", "443", "DE"), link("198.51.100.7", "443", "NL")
+	o := Options{GOOS: "darwin", ClashAPI: "127.0.0.1:1", ClashSecret: "s", ProbeAddr: "127.0.0.1:2"}
+	conf, err := Config(a+" | "+b, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := parse(t, conf)
+	if in := m["inbounds"].([]any); len(in) != 2 || in[1].(map[string]any)["listen_port"].(float64) != 2 {
+		t.Fatalf("inbounds: %v", in)
+	}
+	for i, g := range []string{GroupMain, GroupReserve} {
+		r := m["route"].(map[string]any)["rules"].([]any)[i].(map[string]any)
+		if r["outbound"] != g || r["auth_user"].([]any)[0] != g {
+			t.Fatalf("правило %d: %v", i, r)
+		}
+	}
+	// Без резерва групп нет — нет и входа.
+	conf, _ = Config(a+" "+b, o)
+	if in := parse(t, conf)["inbounds"].([]any); len(in) != 1 {
+		t.Fatalf("inbounds: %v", in)
+	}
+}
+
+func TestStartOnReserve(t *testing.T) {
+	a, b := link("192.0.2.10", "443", "DE"), link("198.51.100.7", "443", "NL")
+	for spec, want := range map[string]any{a + " | " + b: GroupReserve, a + " " + b: nil} {
+		conf, err := Config(spec, Options{GOOS: "darwin", OnReserve: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := parse(t, conf)["outbounds"].([]any)[0].(map[string]any)["default"]; got != want {
+			t.Errorf("default: %v, ждали %v", got, want)
+		}
+	}
+}

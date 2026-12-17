@@ -18,6 +18,7 @@ type proc struct {
 }
 
 func startProc(cmd *exec.Cmd, logPath string, watch io.Writer) (*proc, error) {
+	os.Rename(logPath, logPath+".1") // лог прошлого запуска: разбирать сбой после перезапуска
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err

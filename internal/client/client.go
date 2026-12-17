@@ -85,6 +85,11 @@ func (c *Client) ExitOff(kind string) (string, error) {
 	return c.msg("/exit/"+kind+"/off", nil)
 }
 
+func (c *Client) Servers() (daemon.Servers, error) {
+	var s daemon.Servers
+	return s, c.c.Do("GET", "/servers", nil, &s)
+}
+
 func (c *Client) Settings() (daemon.Settings, error) {
 	var s daemon.Settings
 	return s, c.c.Do("GET", "/settings", nil, &s)

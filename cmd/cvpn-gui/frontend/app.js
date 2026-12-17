@@ -74,6 +74,36 @@ async function refresh(withIP) {
     $('#daemon-down').hidden = false;
   }
   render(withIP);
+  renderServers();
+}
+
+// Серверы VLESS с задержкой — только при включённом vless.
+async function renderServers() {
+  const box = $('#servers');
+  let r = null;
+  if (status && status.exit === 'vless') r = await api('GET', '/servers').catch(() => null);
+  box.hidden = !r || !r.running || !r.servers.length;
+  box.replaceChildren();
+  if (box.hidden) return;
+  for (const [title, list] of [['Свои серверы', r.servers.filter(x => !x.reserve)], ['Резерв', r.servers.filter(x => x.reserve)]]) {
+    if (!list.length) continue;
+    const h = document.createElement('h3');
+    h.textContent = title;
+    const ul = document.createElement('ul');
+    for (const x of list) {
+      const li = document.createElement('li');
+      li.classList.toggle('active', !!x.active);
+      const name = document.createElement('span');
+      name.textContent = x.name;
+      name.title = x.host;
+      const state = document.createElement('span');
+      state.className = x.delay ? 'muted' : 'dead';
+      state.textContent = (x.active ? 'сейчас · ' : '') + (x.delay ? x.delay + ' мс' : 'не отвечает');
+      li.append(name, state);
+      ul.append(li);
+    }
+    box.append(h, ul);
+  }
 }
 
 function render(withIP) {
@@ -83,7 +113,7 @@ function render(withIP) {
 
   const pill = (el, on, text) => { el.textContent = text; el.classList.toggle('on', on); };
   pill($('#cisco-pill'), !!(s && s.cisco), s ? (s.cisco ? 'подключён' : 'выключен') : '—');
-  pill($('#exit-pill'), !!(s && s.exit), s ? (s.exit ? EXIT_NAMES[s.exit] : 'напрямую') : '—');
+  pill($('#exit-pill'), !!(s && s.exit), s ? (s.exit ? EXIT_NAMES[s.exit] + (s.on_reserve ? ' · резерв' : '') : 'напрямую') : '—');
 
   $('#cisco-off-ctl').hidden = !s || s.cisco || !s.configured;
   $('#cisco-on-ctl').hidden = !s || !s.cisco;
@@ -134,6 +164,92 @@ $('#ip-refresh').addEventListener('click', () => { $('#ip').textContent = '…';
 const form = $('#settings');
 let settings = null;
 
+// Источники vless: в настройке службы — одной строкой, «свои | резерв».
+const sources = { main: [], reserve: [] };
+
+function setSources(spec) {
+  const words = spec.split(/\s+/).filter(Boolean);
+  const i = words.indexOf('|');
+  sources.main = i < 0 ? words : words.slice(0, i);
+  sources.reserve = i < 0 ? [] : words.slice(i + 1);
+  $$('.sources input').forEach(x => (x.value = ''));
+  renderSources();
+}
+
+function sourcesSpec() {
+  const { main, reserve } = sources;
+  return (reserve.length ? [...main, '|', ...reserve] : main).join(' ');
+}
+
+// В ссылке ключ, в подписке токен: показываем имя и хост, целиком — по щелчку.
+function sourceName(src) {
+  let host = '';
+  try { host = new URL(src.replace(/^[a-z0-9]+:/i, 'https:')).hostname; } catch { /* не URL */ }
+  if (src.startsWith('https://')) return ['Подписка ' + host, ''];
+  let name = src.split('#')[1] || '';
+  try { name = decodeURIComponent(name); } catch { /* как есть */ }
+  return [name || host, name ? host : ''];
+}
+
+function renderSources() {
+  for (const box of $$('.sources')) {
+    const group = box.dataset.group;
+    const other = group === 'main' ? 'reserve' : 'main';
+    $('ul', box).replaceChildren(...sources[group].map((src, i) => {
+      const li = document.createElement('li');
+      const text = document.createElement('span');
+      const [name, host] = sourceName(src);
+      const b = document.createElement('b');
+      b.textContent = name;
+      const small = document.createElement('small');
+      small.className = 'muted';
+      small.textContent = host;
+      text.append(b, ' ', small);
+      text.title = 'Щёлкни — показать целиком';
+      text.className = 'src';
+      text.addEventListener('click', () => {
+        const open = li.querySelector('code');
+        if (open) return open.remove();
+        const code = document.createElement('code');
+        code.textContent = src;
+        li.append(code);
+      });
+      const btn = (label, fn) => {
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.textContent = label;
+        x.addEventListener('click', () => { fn(); renderSources(); });
+        return x;
+      };
+      li.append(text,
+        btn(group === 'main' ? 'в резерв' : 'в свои', () => sources[other].push(...sources[group].splice(i, 1))),
+        btn('удалить', () => sources[group].splice(i, 1)));
+      return li;
+    }));
+  }
+}
+
+function addSource(box) {
+  const inp = $('input', box);
+  const words = inp.value.split(/\s+/).filter(Boolean);
+  const bad = words.find(w => !/^(vless|hysteria2|hy2|https):\/\//.test(w));
+  if (bad) {
+    flash('Нужна ссылка vless://, hysteria2:// или подписка https://', true);
+    return false;
+  }
+  const known = new Set([...sources.main, ...sources.reserve]);
+  sources[box.dataset.group].push(...new Set(words.filter(w => !known.has(w))));
+  inp.value = '';
+  renderSources();
+  return true;
+}
+$$('.sources').forEach(box => {
+  $('[data-add]', box).addEventListener('click', () => addSource(box));
+  $('input', box).addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); addSource(box); }
+  });
+});
+
 async function loadSettings() {
   try {
     settings = await api('GET', '/settings');
@@ -146,7 +262,7 @@ async function loadSettings() {
     const v = settings[el.name];
     el.value = Array.isArray(v) ? v.join(' ') : (v ?? '');
   }
-  form.vless_link.value = (settings.vless_link || '').split(/\s+/).filter(Boolean).join('\n');
+  setSources(settings.vless_link || '');
   form.ru_direct.checked = !!(settings.routing && settings.routing.ru_direct);
   form.proxy_domains.value = ((settings.routing && settings.routing.proxy_domains) || []).join(' ');
   form.wg_conf.value = form.awg_conf.value = '';
@@ -168,6 +284,7 @@ async function loadPasswordState() {
 
 form.addEventListener('submit', async e => {
   e.preventDefault();
+  if (!$$('.sources').every(addSource)) return; // вставили, но не нажали «Добавить»
   const f = form;
   const body = {
     cisco_host: f.cisco_host.value.trim(),
@@ -176,7 +293,7 @@ form.addEventListener('submit', async e => {
     cisco_pin: f.cisco_pin.value.trim(),
     corp_domains: f.corp_domains.value.split(/[\s,]+/).filter(Boolean),
     corp_check_host: f.corp_check_host.value.trim(),
-    vless_link: f.vless_link.value.split(/\s+/).filter(Boolean).join(' '),
+    vless_link: sourcesSpec(),
     routing: {
       ru_direct: f.ru_direct.checked,
       proxy_domains: f.proxy_domains.value.split(/[\s,]+/).filter(Boolean),
@@ -225,14 +342,6 @@ $('#password-save').addEventListener('click', e => {
   busy(e.target, () => api('POST', '/password', { password: pw }))
     .then(() => { $('#password').value = ''; loadPasswordState(); });
 });
-
-$$('.reveal').forEach(b => b.addEventListener('click', () => {
-  const inp = form[b.dataset.for];
-  let hidden;
-  if (inp.tagName === 'TEXTAREA') hidden = inp.classList.toggle('secret');
-  else { inp.type = inp.type === 'password' ? 'text' : 'password'; hidden = inp.type === 'password'; }
-  b.textContent = hidden ? 'показать' : 'скрыть';
-}));
 
 $$('input[type=file][data-into]').forEach(inp => inp.addEventListener('change', async () => {
   const file = inp.files[0];

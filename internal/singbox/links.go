@@ -20,6 +20,9 @@ const (
 	urlTestURL       = "https://www.gstatic.com/generate_204"
 	urlTestInterval  = "1m"
 	urlTestTolerance = 150
+	// Большая подписка: проверять сотню серверов раз в минуту — гигабайт в сутки.
+	urlTestMany         = 20
+	urlTestManyInterval = "5m"
 )
 
 // Outbounds — outbound'ы из ссылок. Одна ссылка — outbound proxy, ошибка
@@ -99,12 +102,16 @@ func group(list []string, tag string, seen map[string]bool) ([]any, error) {
 	if len(outs) == 0 {
 		return nil, fmt.Errorf("ни одна ссылка не подошла: %s", strings.Join(skipped, "; "))
 	}
+	interval := urlTestInterval
+	if len(tags) > urlTestMany {
+		interval = urlTestManyInterval
+	}
 	g := map[string]any{
 		"type":      "urltest",
 		"tag":       tag,
 		"outbounds": tags,
 		"url":       urlTestURL,
-		"interval":  urlTestInterval,
+		"interval":  interval,
 		"tolerance": urlTestTolerance,
 	}
 	return append([]any{g}, outs...), nil
@@ -226,14 +233,32 @@ func HasSubscription(spec string) bool {
 // Резерв (после |) резолвится отдельно и идёт в ответ после строки |; не
 // осталось своих ссылок — резерв становится основными, без разделителя.
 func Resolve(spec string, cache func(subURL string) string) (links string, warns []string, err error) {
+	return resolve(spec, cache, Subscription)
+}
+
+// ResolveCached — как Resolve, но подписка с сохранённой копией не качается:
+// до старта туннеля сервер подписки часто недоступен, и включение ждало бы
+// таймаута. Свежую копию служба берёт потом, через туннель.
+func ResolveCached(spec string, cache func(subURL string) string) (links string, warns []string, err error) {
+	return resolve(spec, cache, func(u, file string) (string, error) {
+		if b, err := os.ReadFile(file); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			return string(b), nil
+		}
+		return Subscription(u, file)
+	})
+}
+
+type fetchFunc func(subURL, cache string) (string, error)
+
+func resolve(spec string, cache func(string) string, fetch fetchFunc) (links string, warns []string, err error) {
 	mainSpec, reserveSpec := SplitReserve(spec)
 	subs, list := Sources(mainSpec)
-	links, warns, err = resolveList(subs, list, cache)
+	links, warns, err = resolveWith(subs, list, cache, fetch)
 	if reserveSpec == "" {
 		return links, warns, err
 	}
 	rsubs, rlist := Sources(reserveSpec)
-	rlinks, rwarns, rerr := resolveList(rsubs, rlist, cache)
+	rlinks, rwarns, rerr := resolveWith(rsubs, rlist, cache, fetch)
 	warns = append(warns, rwarns...)
 	switch {
 	case rerr != nil:
@@ -270,8 +295,12 @@ func HasReserve(spec string) bool {
 }
 
 func resolveList(subs, list []string, cache func(string) string) (links string, warns []string, err error) {
+	return resolveWith(subs, list, cache, Subscription)
+}
+
+func resolveWith(subs, list []string, cache func(string) string, fetch fetchFunc) (links string, warns []string, err error) {
 	for _, u := range subs {
-		got, serr := Subscription(u, cache(u))
+		got, serr := fetch(u, cache(u))
 		if serr != nil {
 			warns = append(warns, serr.Error())
 		}

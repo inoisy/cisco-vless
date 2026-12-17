@@ -3,7 +3,9 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
+	"reflect"
 	"strings"
 
 	"github.com/inoisy/cisco-vless/internal/config"
@@ -38,8 +40,9 @@ func (m *Manager) Settings() Settings {
 	}
 }
 
-// SetSettings проверяет и сохраняет настройки. Включённое не перезапускает:
-// новое применится при следующем on.
+// SetSettings проверяет и сохраняет настройки. Включённый vless
+// перезапускается, если поменялись серверы или правила; остальное применится
+// при следующем on.
 func (m *Manager) SetSettings(s Settings) error {
 	m.op.Lock()
 	defer m.op.Unlock()
@@ -93,6 +96,7 @@ func (m *Manager) SetSettings(s Settings) error {
 	m.mu.Lock()
 	c := *m.cfg
 	m.mu.Unlock()
+	oldLink, oldRules := c.VLESSLink, c.RoutingRules()
 	if s.CiscoHost != c.CiscoHost || c.CiscoIP == "" {
 		c.CiscoIP = netx.ResolveIP(s.CiscoHost)
 	}
@@ -137,6 +141,26 @@ func (m *Manager) SetSettings(s Settings) error {
 	m.mu.Lock()
 	m.cfg = &c
 	m.mu.Unlock()
+
+	if c.VLESSLink != oldLink { // серверы другие — прежний уход на резерв не довод
+		m.mu.Lock()
+		m.lastReserve = false
+		m.mu.Unlock()
+	}
+	if c.VLESSLink == "" || c.VLESSLink == oldLink && reflect.DeepEqual(c.RoutingRules(), oldRules) {
+		return nil
+	}
+	if _, vless := m.procs(); !vless.alive() {
+		if err := m.writeSingBox(); err != nil { // список серверов в окне — уже новый
+			log.Print(err)
+		}
+		return nil
+	}
+	m.vlessOff()
+	if err := m.vlessOn(); err != nil {
+		return fmt.Errorf("настройки сохранены, но %w", err)
+	}
+	log.Print("vless: перезапущен с новыми настройками")
 	return nil
 }
 

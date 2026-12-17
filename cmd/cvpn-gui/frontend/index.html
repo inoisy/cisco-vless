@@ -52,6 +52,7 @@
         <button data-exit="wg">WireGuard</button>
         <button data-exit="awg">AmneziaWG</button>
       </div>
+      <div id="servers" class="servers" hidden></div>
     </div>
 
     <div class="card">
@@ -101,12 +102,24 @@
 
       <fieldset class="card">
         <legend>Выходы</legend>
-        <label>VLESS: ссылки и подписки <small class="muted">— по одной в строке; упал один выход — берётся другой</small>
+        <div class="sources" data-group="main">
+          <h3>VLESS: свои серверы</h3>
+          <p class="hint">Работают первыми. Из нескольких берётся самый быстрый.</p>
+          <ul></ul>
           <span class="row">
-            <textarea name="vless_link" rows="3" class="secret" placeholder="vless://… или hysteria2://…&#10;https://… (подписка)"></textarea>
-            <button type="button" class="reveal" data-for="vless_link">показать</button>
+            <input class="secret" placeholder="vless://…, hysteria2://… или https://… (подписка)" aria-label="Добавить свой сервер">
+            <button type="button" data-add>Добавить</button>
           </span>
-        </label>
+        </div>
+        <div class="sources" data-group="reserve">
+          <h3>VLESS: резерв</h3>
+          <p class="hint">Включается сам, когда свои теряют соединения, и уступает им, когда они стабильны 2 минуты.</p>
+          <ul></ul>
+          <span class="row">
+            <input class="secret" placeholder="vless://…, hysteria2://… или https://… (подписка)" aria-label="Добавить резервный сервер">
+            <button type="button" data-add>Добавить</button>
+          </span>
+        </div>
         <span class="row"><label class="inline"><input type="checkbox" name="ru_direct"> VLESS: российские сайты — напрямую</label></span>
         <label>VLESS: хосты, которым нужен именно VLESS <small class="muted">— даже если они российские</small>
           <input name="proxy_domains" placeholder="api.example.ru"></label>

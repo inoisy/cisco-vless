@@ -86,7 +86,11 @@ func tooltip(s *daemon.Status) string {
 		parts[0] = "cisco: вкл"
 	}
 	if s.Exit != "" {
-		parts = append(parts, "выход: "+exitNames[s.Exit])
+		exit := "выход: " + exitNames[s.Exit]
+		if s.OnReserve {
+			exit += " (резерв)"
+		}
+		parts = append(parts, exit)
 	} else {
 		parts = append(parts, "выход: напрямую")
 	}

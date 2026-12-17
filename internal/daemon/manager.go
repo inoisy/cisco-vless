@@ -32,6 +32,7 @@ type Manager struct {
 	ciscoStopping *proc
 	ciscoDropped  bool
 	onReserve     bool // vless идёт через резервные серверы (watchReserve)
+	lastReserve   bool // последнее переключение было на резерв; переживает off/on
 }
 
 func NewManager(p config.Paths) (*Manager, error) {
@@ -418,7 +419,8 @@ func (m *Manager) vlessOn() error {
 	go func() {
 		<-p.done
 		m.mu.Lock()
-		if m.vless == p {
+		if m.vless == p { // не мы гасили
+			log.Print("vless: sing-box завершился сам, см. лог vless")
 			m.vless = nil
 			linuxRules(false)
 		}
@@ -439,9 +441,8 @@ func (m *Manager) vlessOff() {
 	linuxRules(false)
 }
 
-// refreshSubs — подписки ещё раз, уже через поднятый туннель: до старта
-// sing-box служба качает их без VPN, и сервер подписки, который провайдер
-// режет, отдаёт только копию. Свежие ссылки пойдут в следующий vless on.
+// refreshSubs качает подписки через поднятый туннель: включение идёт на
+// сохранённой копии, без VPN сервер подписки бывает недоступен.
 func (m *Manager) refreshSubs(p *proc) {
 	select {
 	case <-p.done:
@@ -452,11 +453,26 @@ func (m *Manager) refreshSubs(p *proc) {
 	subs, _ := singbox.Sources(spec)
 	caches := m.paths.SubscriptionCaches(firstOf(subs))
 	for _, u := range subs {
-		if _, err := singbox.Subscription(u, caches(u)); err != nil {
+		old, _ := os.ReadFile(caches(u))
+		// Не вышло — ещё раз через минуту: к тому времени туннель мог уйти на резерв.
+		for try := 1; ; try++ {
+			got, err := singbox.Subscription(u, caches(u))
+			if err == nil {
+				if got != string(old) {
+					log.Printf("vless: подписка %s изменилась — новые серверы со следующего включения vless", singbox.SubHost(u))
+				}
+				break
+			}
 			log.Printf("vless: через туннель %v", err)
-			continue
+			if try == 3 {
+				break
+			}
+			select {
+			case <-p.done:
+				return
+			case <-time.After(time.Minute):
+			}
 		}
-		log.Printf("vless: подписка %s обновлена через туннель", singbox.SubHost(u))
 	}
 }
 
@@ -493,7 +509,7 @@ func (m *Manager) writeSingBox() error {
 	if len(subs) > 0 {
 		first = subs[0]
 	}
-	links, warns, err := singbox.Resolve(spec, m.paths.SubscriptionCaches(first))
+	links, warns, err := singbox.ResolveCached(spec, m.paths.SubscriptionCaches(first))
 	for _, w := range warns {
 		log.Printf("vless: %s", w)
 	}
@@ -513,13 +529,14 @@ func (m *Manager) writeSingBox() error {
 		GeoIP:        geoip,
 		ProxyDomains: append(append([]string{}, routing.ProxyDomains...), singbox.SubHostnames(spec)...),
 	}
-	if _, reserve := singbox.SplitReserve(links); reserve != "" {
-		secret, err := m.clashSecret()
-		if err != nil {
-			return fmt.Errorf("vless: секрет clash API: %w", err)
-		}
-		o.ClashAPI, o.ClashSecret = clashAddr, secret
+	secret, err := m.clashSecret()
+	if err != nil {
+		return fmt.Errorf("vless: секрет clash API: %w", err)
 	}
+	o.ClashAPI, o.ClashSecret, o.ProbeAddr = clashAddr, secret, probeAddr
+	m.mu.Lock()
+	o.OnReserve = m.lastReserve // на нём были до выключения: свои сначала проверим
+	m.mu.Unlock()
 	b, err := singbox.Config(links, o)
 	if err != nil {
 		return fmt.Errorf("vless: %w", err)

@@ -63,14 +63,15 @@ checks each one every minute and keeps the live one with the lowest latency.
 The subscription is downloaded when vless is switched on; if that fails, the
 last copy is used.
 
-Sources after a lone `|` are a reserve, for example a paid VPN service
-behind your own server: `https://sub.example.com/token | vless://...`. Your
-servers stay in use while any of them answers, however fast the reserve is.
-The service checks them every 30 seconds through the sing-box Clash API
-(127.0.0.1:19097, with a secret): after two failed checks in a row it switches
-to the reserve, and back as soon as your servers answer again. `cvpn` shows
-`vless : ON (резерв…)` while the reserve is in use. In the settings window,
-put `|` on a line of its own.
+Servers are split into your own and a reserve, for example a paid VPN service
+behind your own server. Edit both lists in the settings window; in `cvpn setup`
+the reserve goes after a lone `|`: `https://sub.example.com/token | vless://...`.
+While your servers are in use, the service opens four new connections through
+them every 15 seconds. When connections get lost (half of them at once, or three
+within five checks) it switches to the reserve; after two clean minutes it
+switches back. A plain latency test is not enough here: a server that hangs
+every fourth connection still looks alive and fast to `urltest`. `cvpn servers`
+and the status window show every server, its latency and the one in use.
 
 Exits other than VLESS are installed separately:
 
@@ -120,6 +121,7 @@ VLESS.
 | `cvpn boot vless\|wg\|awg\|off` | which exit to bring up at system start |
 | `cvpn setup` | settings |
 | `cvpn password` | change the Cisco password |
+| `cvpn servers` | vless servers: own, reserve, latency, the one in use |
 | `cvpn log` | cisco, vless and service logs |
 | `cvpn service install\|uninstall\|restart` | the service (sudo / administrator) |
 

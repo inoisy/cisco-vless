@@ -5,6 +5,7 @@ package singbox
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -48,6 +49,11 @@ type Options struct {
 	// служба переключает свои серверы и резерв. Пустой — без API.
 	ClashAPI    string
 	ClashSecret string
+	// ProbeAddr — вход для проверок службы: имя пользователя — группа (main
+	// или reserve), пароль — ClashSecret. Только при резерве.
+	ProbeAddr string
+	// OnReserve — начать с резерва, а не со своих серверов.
+	OnReserve bool
 }
 
 var linkRe = regexp.MustCompile(`^vless://([^@]+)@(\[[^\]]+\]|[^:/?#]+):(\d+)/?(?:\?([^#]*))?(?:#.*)?$`)
@@ -60,6 +66,9 @@ var linkRe = regexp.MustCompile(`^vless://([^@]+)@(\[[^\]]+\]|[^:/?#]+):(\d+)/?(
 // sing-box не поднимет (xhttp), в группе пропускаются.
 func Config(links string, o Options) ([]byte, error) {
 	outs, err := Outbounds(links)
+	if o.OnReserve && err == nil && hasTag(outs, GroupReserve) {
+		outs[0].(map[string]any)["default"] = GroupReserve
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -121,8 +130,9 @@ func Config(links string, o Options) ([]byte, error) {
 		"inbounds":  []any{tun},
 		"outbounds": append(outs, map[string]any{"type": "direct", "tag": "direct"}),
 		"route": map[string]any{
-			"auto_detect_interface":   true,
-			"default_domain_resolver": "bootstrap",
+			"auto_detect_interface": true,
+			// Сервер с AAAA в сети без IPv6 иначе теряет секунды на перебор.
+			"default_domain_resolver": map[string]any{"server": "bootstrap", "strategy": "prefer_ipv4"},
 			"rules":                   rules,
 			"final":                   "proxy",
 		},
@@ -138,12 +148,41 @@ func Config(links string, o Options) ([]byte, error) {
 			"type": "local", "tag": "geoip-ru", "format": "binary", "path": o.GeoIP,
 		}}
 	}
+	if o.ProbeAddr != "" && hasTag(outs, GroupReserve) {
+		host, port, err := net.SplitHostPort(o.ProbeAddr)
+		if err != nil {
+			return nil, err
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			return nil, err
+		}
+		var users, probeRules []any
+		for _, g := range []string{GroupMain, GroupReserve} {
+			users = append(users, map[string]any{"username": g, "password": o.ClashSecret})
+			probeRules = append(probeRules, map[string]any{"inbound": []string{"probe"}, "auth_user": []string{g}, "outbound": g})
+		}
+		cfg["inbounds"] = append(cfg["inbounds"].([]any), map[string]any{
+			"type": "mixed", "tag": "probe", "listen": host, "listen_port": n, "users": users,
+		})
+		route := cfg["route"].(map[string]any)
+		route["rules"] = append(probeRules, route["rules"].([]any)...)
+	}
 	if o.ClashAPI != "" {
 		cfg["experimental"] = map[string]any{"clash_api": map[string]any{
 			"external_controller": o.ClashAPI, "secret": o.ClashSecret,
 		}}
 	}
 	return json.MarshalIndent(cfg, "", "  ")
+}
+
+func hasTag(outs []any, tag string) bool {
+	for _, o := range outs {
+		if m, ok := o.(map[string]any); ok && m["tag"] == tag {
+			return true
+		}
+	}
+	return false
 }
 
 // vlessOutbound — outbound из ссылки vless://.

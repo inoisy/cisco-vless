@@ -35,6 +35,7 @@ const usage = `Usage:
   cvpn boot vless|wg|awg|off     какой выход поднимать при старте системы
   cvpn setup                     настроить (сервер, логин, ссылка vless...)
   cvpn password                  сменить пароль Cisco
+  cvpn servers                   серверы vless: свои, резерв, задержка, какой сейчас
   cvpn log                       логи cisco, vless и службы
   cvpn service install|uninstall|start|stop|restart   (sudo / администратор)
   cvpn version`
@@ -98,6 +99,8 @@ func run(cmd string, args []string) error {
 		return setup()
 	case "password":
 		return password()
+	case "servers":
+		return servers()
 	case "log":
 		return logs()
 	case "service":
@@ -188,6 +191,33 @@ func on(exit, otp string) error {
 	return status()
 }
 
+func servers() error {
+	r, err := client.New().Servers()
+	if err != nil {
+		return err
+	}
+	if len(r.Servers) == 0 {
+		fmt.Println("серверов vless нет: cvpn setup")
+	}
+	for _, s := range r.Servers {
+		mark, group, state := " ", "свой", ""
+		if s.Active {
+			mark = "*"
+		}
+		if s.Reserve {
+			group = "резерв"
+		}
+		if r.Running {
+			state = "не отвечает"
+			if s.Delay > 0 {
+				state = fmt.Sprintf("%d мс", s.Delay)
+			}
+		}
+		fmt.Printf("%s %-7s %-28s %s\n", mark, group, s.Name, state)
+	}
+	return nil
+}
+
 func status() error {
 	s, err := client.New().Status(true)
 	if err != nil {
@@ -206,7 +236,7 @@ func status() error {
 	for _, e := range s.Exits {
 		st := onoff(s.Exit == e)
 		if s.Exit == e && e == config.ExitVLESS && s.OnReserve {
-			st += " (резерв: свои серверы не отвечают)"
+			st += " (резерв: свои серверы теряют соединения)"
 		}
 		fmt.Printf("%-6s: %s\n", e, st)
 	}

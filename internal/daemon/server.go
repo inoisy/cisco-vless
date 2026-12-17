@@ -15,7 +15,7 @@ import (
 //	POST /off
 //	POST /cisco/on {otp, password}   POST /cisco/off
 //	POST /exit/{vless|wg|awg}/on     POST /exit/{kind}/off   POST /exit/off
-//	GET  /settings   PUT /settings
+//	GET  /servers    GET  /settings   PUT /settings
 //	POST /probe {host}   POST /password {password}   GET /logs
 func (m *Manager) Serve(l net.Listener) error {
 	mux := http.NewServeMux()
@@ -54,6 +54,10 @@ func (m *Manager) Serve(l net.Listener) error {
 	})
 	mux.HandleFunc("POST /exit/off", func(w http.ResponseWriter, r *http.Request) {
 		replyMsg(w, func() (string, error) { return m.ExitOff(""), nil })
+	})
+	mux.HandleFunc("GET /servers", func(w http.ResponseWriter, r *http.Request) {
+		s, err := m.Servers()
+		reply(w, s, err)
 	})
 	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, m.Settings(), nil)
